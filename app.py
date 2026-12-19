@@ -3,12 +3,15 @@ FinSight  |  Financial Intelligence. Smarter Decisions.
 A professional personal expense tracker built with Streamlit + Plotly.
 
 Run it with:   streamlit run app.py
-Data is saved automatically in the ./data folder next to this file.
+Each visitor's data is private to their own browser session (use Download backup to keep it).
+Set the environment variable FINSIGHT_STORAGE=disk to save to a local ./data folder instead
+(personal, single-user use only).
 """
 from __future__ import annotations
 
 import html
 import json
+import os
 import uuid
 from datetime import date, timedelta
 
@@ -32,8 +35,14 @@ st.set_page_config(
 # 2. CONSTANTS & BRAND PALETTE
 # =====================================================================
 BASE_DIR = Path(__file__).resolve().parent
+# Storage: "session" (default) keeps every visitor's data private inside their own browser session.
+# "disk" saves to ./data next to this file. Use it only for personal, single-user use on your own computer,
+# because a hosted app would otherwise share one data folder between all visitors.
+STORAGE_MODE = os.environ.get("FINSIGHT_STORAGE", "session").strip().lower()
+PERSIST = STORAGE_MODE == "disk"
 DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+if PERSIST:
+    DATA_DIR.mkdir(exist_ok=True)
 TX_FILE = DATA_DIR / "transactions.csv"
 BUDGET_FILE = DATA_DIR / "budgets.json"
 GOAL_FILE = DATA_DIR / "goals.json"
@@ -69,11 +78,7 @@ CATEGORY_COLORS = {c: PALETTE[i % len(PALETTE)] for i, c in enumerate(EXPENSE_CA
 
 TX_COLUMNS = ["id", "date", "type", "category", "description", "amount", "payment", "tags"]
 DEFAULT_SETTINGS = {"currency": "₹", "alert_threshold": 80}
-DEFAULT_BUDGETS = {
-    "Food & Dining": 8000, "Groceries": 8000, "Transport": 3500, "Shopping": 6000,
-    "Bills & Utilities": 4500, "Rent": 22000, "Health": 2000, "Entertainment": 2500,
-    "Education": 2000, "Travel": 5000, "Subscriptions": 1500, "Other": 2000,
-}
+DEFAULT_BUDGETS = {c: 0 for c in EXPENSE_CATEGORIES}   # new users set their own budgets
 
 
 # =====================================================================
@@ -93,6 +98,8 @@ def _read_json(path: Path, default):
 
 
 def _write_json(path: Path, obj) -> None:
+    if not PERSIST:
+        return
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
@@ -133,7 +140,8 @@ def save_transactions(df: pd.DataFrame) -> None:
     df = clean_tx(df).sort_values("date", ascending=False, kind="stable").reset_index(drop=True)
     out = df.copy()
     out["date"] = out["date"].dt.strftime("%Y-%m-%d")
-    out.to_csv(TX_FILE, index=False)
+    if PERSIST:
+        out.to_csv(TX_FILE, index=False)
     st.session_state.tx = df
 
 
@@ -153,14 +161,17 @@ def save_settings(s: dict) -> None:
 
 
 def init_state() -> None:
+    """Load saved data in disk mode; otherwise every visitor starts with a clean, private workspace."""
     if "settings" not in st.session_state:
-        st.session_state.settings = {**DEFAULT_SETTINGS, **_read_json(SETTINGS_FILE, DEFAULT_SETTINGS)}
+        saved = _read_json(SETTINGS_FILE, DEFAULT_SETTINGS) if PERSIST else {}
+        st.session_state.settings = {**DEFAULT_SETTINGS, **saved}
     if "budgets" not in st.session_state:
-        st.session_state.budgets = {**DEFAULT_BUDGETS, **_read_json(BUDGET_FILE, DEFAULT_BUDGETS)}
+        saved = _read_json(BUDGET_FILE, DEFAULT_BUDGETS) if PERSIST else {}
+        st.session_state.budgets = {**DEFAULT_BUDGETS, **saved}
     if "goals" not in st.session_state:
-        st.session_state.goals = _read_json(GOAL_FILE, [])
+        st.session_state.goals = _read_json(GOAL_FILE, []) if PERSIST else []
     if "tx" not in st.session_state:
-        st.session_state.tx = load_transactions()
+        st.session_state.tx = load_transactions() if PERSIST else clean_tx(pd.DataFrame(columns=TX_COLUMNS))
     if "editor_ver" not in st.session_state:
         st.session_state.editor_ver = 0
 
@@ -170,47 +181,40 @@ def set_flash(msg: str) -> None:
     st.session_state.flash = msg
 
 
-def make_sample_data(months: int = 6, seed: int = 7) -> pd.DataFrame:
-    """Realistic demo data so the dashboard looks alive straight away."""
-    rng = np.random.default_rng(seed)
-    today = pd.Timestamp(date.today()).normalize()
-    first = today.replace(day=1) - pd.DateOffset(months=months - 1)
-    rows = []
+def build_backup() -> str:
+    """Everything the user has entered, as one JSON file they can keep and restore later."""
+    tx = st.session_state.tx.copy()
+    tx["date"] = tx["date"].dt.strftime("%Y-%m-%d")
+    return json.dumps({
+        "app": "FinSight", "version": 1, "exported": date.today().isoformat(),
+        "settings": st.session_state.settings, "budgets": st.session_state.budgets,
+        "goals": st.session_state.goals, "transactions": tx.to_dict(orient="records"),
+    }, ensure_ascii=False, indent=2)
 
-    def add(d, typ, cat, desc, amt, pay, tags=""):
-        if d <= today:
-            amt = max(10.0, round(float(amt) / 10) * 10)
-            rows.append({"id": new_id(), "date": d, "type": typ, "category": cat,
-                         "description": desc, "amount": amt, "payment": pay, "tags": tags})
 
-    daily = {
-        "Food & Dining": (0.55, 120, 650, ["Swiggy order", "Zomato order", "Cafe lunch", "Dinner out", "Coffee & snacks"], ["UPI", "Credit Card", "Cash"]),
-        "Groceries": (0.17, 400, 2500, ["BigBasket", "Local market", "Supermart"], ["UPI", "Debit Card"]),
-        "Transport": (0.40, 60, 450, ["Metro recharge", "Cab ride", "Auto fare", "Fuel"], ["UPI", "Cash", "Wallet"]),
-        "Shopping": (0.09, 500, 4500, ["Amazon order", "Clothing", "Electronics", "Home decor"], ["Credit Card", "UPI"]),
-        "Entertainment": (0.09, 200, 1200, ["Movie tickets", "Concert", "Gaming", "Books"], ["UPI", "Credit Card"]),
-        "Health": (0.04, 200, 1800, ["Pharmacy", "Doctor visit", "Gym"], ["UPI", "Debit Card"]),
-        "Education": (0.03, 500, 3000, ["Online course", "Stationery", "Workshop"], ["Credit Card", "UPI"]),
-        "Travel": (0.02, 1500, 8000, ["Train tickets", "Weekend trip", "Hotel"], ["Credit Card", "UPI"]),
-    }
-    for m in range(months):
-        ms = (first + pd.DateOffset(months=m)).normalize()
-        me = ms + pd.offsets.MonthEnd(0)
-        add(ms, "Income", "Salary", "Monthly salary", 85000, "Net Banking", "salary")
-        if rng.random() < 0.65:
-            add(ms + pd.Timedelta(days=int(rng.integers(8, 24))), "Income", "Freelance",
-                "Freelance project", rng.uniform(5000, 18000), "Net Banking")
-        add(ms + pd.Timedelta(days=1), "Expense", "Rent", "House rent", 22000, "Net Banking", "fixed")
-        add(ms + pd.Timedelta(days=2), "Expense", "Subscriptions", "Netflix", 649, "Credit Card", "recurring")
-        add(ms + pd.Timedelta(days=3), "Expense", "Subscriptions", "Music streaming", 119, "Credit Card", "recurring")
-        add(ms + pd.Timedelta(days=5), "Expense", "Bills & Utilities", "Electricity bill", rng.integers(1100, 2800), "UPI", "fixed")
-        add(ms + pd.Timedelta(days=7), "Expense", "Bills & Utilities", "Internet broadband", 1099, "UPI", "fixed")
-        add(ms + pd.Timedelta(days=9), "Expense", "Bills & Utilities", "Mobile recharge", 599, "UPI", "fixed")
-        for d in pd.date_range(ms, min(me, today)):
-            for cat, (p, lo, hi, descs, pays) in daily.items():
-                if rng.random() < p:
-                    add(d, "Expense", cat, str(rng.choice(descs)), rng.uniform(lo, hi), str(rng.choice(pays)))
-    return clean_tx(pd.DataFrame(rows))
+def restore_backup(raw: bytes) -> int:
+    """Load a backup made by build_backup(). Returns the number of transactions restored."""
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict) or data.get("app") != "FinSight":
+        raise ValueError("This is not a FinSight backup file.")
+    tx = clean_tx(pd.DataFrame(data.get("transactions", [])))
+    budgets = {c: max(float((data.get("budgets") or {}).get(c, 0) or 0), 0.0) for c in EXPENSE_CATEGORIES}
+    goals = []
+    for g in data.get("goals") or []:
+        if isinstance(g, dict) and {"name", "target", "saved"} <= set(g):
+            goals.append({"id": str(g.get("id") or new_id()), "name": str(g["name"]), "target": float(g["target"]),
+                          "saved": float(g["saved"]), "deadline": str(g.get("deadline") or "")})
+    raw_settings = data.get("settings") or {}
+    currency = raw_settings.get("currency")
+    threshold = int(raw_settings.get("alert_threshold", DEFAULT_SETTINGS["alert_threshold"]))
+    settings = {"currency": currency if currency in CURRENCIES.values() else DEFAULT_SETTINGS["currency"],
+                "alert_threshold": min(max(threshold, 50), 100)}
+    save_transactions(tx)
+    save_budgets(budgets)
+    save_goals(goals)
+    save_settings(settings)
+    st.session_state.editor_ver += 1
+    return len(tx)
 
 
 # =====================================================================
@@ -373,6 +377,10 @@ a[data-testid="stPageLink-NavLink"][aria-current="page"] *{color:#2F4037!importa
 .side-label{font-size:.68rem;letter-spacing:.12em;color:#F3DDD8!important;font-weight:600;}
 .side-value{font-size:1.45rem;font-weight:700;color:#FFFFFF!important;margin:.15rem 0 .5rem 0;}
 .side-sub{font-size:.76rem;color:#F3EEE9!important;margin-top:.45rem;}
+.side-note{font-size:.74rem;color:#E4DDD6!important;line-height:1.45;margin:.9rem 0 .6rem 0;}
+section[data-testid="stSidebar"] .stDownloadButton>button{background:var(--blush);}
+section[data-testid="stSidebar"] .stDownloadButton>button:hover{background:#FFFFFF;}
+section[data-testid="stSidebar"] .stDownloadButton>button p{color:var(--deep)!important;}
 .side-track{height:6px;border-radius:0;background:rgba(255,255,255,.22);overflow:hidden;}
 .side-fill{height:100%;border-radius:0;background:#F3DDD8;}
 
@@ -520,15 +528,29 @@ def tx_rows_html(df: pd.DataFrame) -> str:
     return "".join(out)
 
 
+def restore_widget(key: str) -> None:
+    up = st.file_uploader("Restore from a FinSight backup (.json)", type="json", key=f"{key}_file")
+    if up is not None and st.button("Restore backup", key=f"{key}_btn"):
+        try:
+            n = restore_backup(up.getvalue())
+            set_flash(f"Backup restored: {n} transaction(s).")
+            st.rerun()
+        except Exception as ex:
+            st.error(f"Could not restore that file: {ex}")
+
+
 def empty_state() -> None:
     with card("empty"):
         st.markdown("### Welcome to FinSight")
-        st.write("You don't have any transactions yet. Open **Add Transaction** in the sidebar to record your first one, "
-                 "or load demo data to explore every feature straight away.")
-        if st.button("Load demo data", key="empty_demo"):
-            save_transactions(make_sample_data())
-            set_flash("Demo data loaded - explore the dashboard!")
-            st.rerun()
+        st.write("Track your spending, set budgets and see exactly where your money goes. Getting started takes a minute:")
+        st.markdown("1. Open **Add Transaction** in the sidebar and record your first expense or income.\n"
+                    "2. Set monthly limits under **Budgets & Goals**.\n"
+                    "3. Come back here for charts and insights, or open **Settings** to change your currency.")
+        if not PERSIST:
+            st.caption("Your data stays private to this browser session and isn't saved on a server. "
+                       "Use Download backup in the sidebar to keep it, and restore it below next time.")
+        with st.expander("Returning? Restore a backup"):
+            restore_widget("empty_restore")
 
 
 # ----------------------------- charts --------------------------------
@@ -637,9 +659,10 @@ def cumulative_chart(df: pd.DataFrame, budgets: dict, key: str) -> None:
     cum = m.groupby("date")["amount"].sum().reindex(pd.date_range(ms, today), fill_value=0.0).cumsum()
     total_budget = float(sum(budgets.values()))
     fig = go.Figure()
-    fig.add_scatter(x=[ms, me], y=[0, total_budget], name="Budget pace", mode="lines",
-                    line=dict(color=SAGE, width=2.5, dash="dash"),
-                    hovertemplate="Budget pace<br>" + cur() + "%{y:,.0f}<extra></extra>")
+    if total_budget > 0:
+        fig.add_scatter(x=[ms, me], y=[0, total_budget], name="Budget pace", mode="lines",
+                        line=dict(color=SAGE, width=2.5, dash="dash"),
+                        hovertemplate="Budget pace<br>" + cur() + "%{y:,.0f}<extra></extra>")
     fig.add_scatter(x=cum.index, y=cum.values, name="Actual spending", mode="lines", fill="tozeroy",
                     line=dict(color=PRIMARY, width=3.2), fillcolor="rgba(159,184,166,0.40)",
                     hovertemplate="%{x|%d %b}<br>" + cur() + "%{y:,.0f}<extra></extra>")
@@ -862,10 +885,13 @@ def page_dashboard() -> None:
             card_title("Budget status", f"{date.today():%B %Y}")
             bt = budget_table(df, budgets, f"{date.today():%Y-%m}")
             tb, ts = bt["budget"].sum(), bt["spent"].sum()
-            st.markdown(progress_html("Overall budget", ts, tb, threshold), unsafe_allow_html=True)
-            top = bt[bt["budget"] > 0].sort_values("pct", ascending=False).head(5)
-            st.markdown("".join(progress_html(r.category, r.spent, r.budget, threshold)
-                                for r in top.itertuples()), unsafe_allow_html=True)
+            if tb <= 0:
+                st.info("No budgets set yet. Add monthly limits in Budgets & Goals to track your pace here.")
+            else:
+                st.markdown(progress_html("Overall budget", ts, tb, threshold), unsafe_allow_html=True)
+                top = bt[bt["budget"] > 0].sort_values("pct", ascending=False).head(5)
+                st.markdown("".join(progress_html(r.category, r.spent, r.budget, threshold)
+                                    for r in top.itertuples()), unsafe_allow_html=True)
     with r3b:
         with card("dash_insights"):
             card_title("Smart insights", "Generated from your data")
@@ -1055,14 +1081,17 @@ def budgets_tab() -> None:
         kpi("Safe daily spend", safe, accent=ROSE, note=safe_note)
     st.write("")
 
-    a, b = st.columns(2)
-    items = list(bt.itertuples())
-    for col, chunk in ((a, items[0::2]), (b, items[1::2])):
-        with col:
-            with card(f"bud_list_{col is b}"):
-                card_title("Category budgets" if col is a else " ")
-                st.markdown("".join(progress_html(r.category, r.spent, r.budget, threshold)
-                                    for r in chunk), unsafe_allow_html=True)
+    items = [r for r in bt.itertuples() if r.budget > 0]
+    if not items:
+        st.info("You haven't set any budgets yet. Open Edit monthly budgets below and enter a limit for the categories you want to track.")
+    else:
+        a, b = st.columns(2)
+        for col, chunk in ((a, items[0::2]), (b, items[1::2])):
+            with col:
+                with card(f"bud_list_{col is b}"):
+                    card_title("Category budgets" if col is a else " ")
+                    st.markdown("".join(progress_html(r.category, r.spent, r.budget, threshold)
+                                        for r in chunk), unsafe_allow_html=True)
 
     if month == this_month:
         with card("bud_pace"):
@@ -1258,15 +1287,14 @@ def page_settings() -> None:
         with card("set_data"):
             card_title("Your data")
             df = st.session_state.tx
-            st.markdown(f"**{len(df):,}** transactions  ·  **{len(st.session_state.goals)}** goals stored in the `data` folder.")
-            st.download_button("Download all transactions (CSV)",
+            where = "saved in the data folder on this computer" if PERSIST else "kept only for this browser session"
+            st.markdown(f"**{len(df):,}** transactions and **{len(st.session_state.goals)}** goals, {where}.")
+            st.download_button("Download full backup (JSON)", build_backup(), "finsight_backup.json",
+                               "application/json", width="stretch", key="set_backup")
+            st.download_button("Download transactions (CSV)",
                                df.assign(date=df["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False),
-                               "finsight_all_transactions.csv", "text/csv", width="stretch")
-            if st.button("Replace with demo data", key="set_demo", width="stretch"):
-                save_transactions(make_sample_data())
-                st.session_state.editor_ver += 1
-                set_flash("Demo data loaded.")
-                st.rerun()
+                               "finsight_transactions.csv", "text/csv", width="stretch", key="set_csv")
+            restore_widget("set_restore")
     with card("set_danger"):
         card_title("Danger zone", "These actions cannot be undone")
         sure = st.checkbox("I understand that this permanently deletes my data", key="set_sure")
@@ -1276,9 +1304,9 @@ def page_settings() -> None:
             st.session_state.editor_ver += 1
             set_flash("All transactions deleted.")
             st.rerun()
-        if c2.button("Reset budgets", key="set_rb", disabled=not sure, width="stretch"):
+        if c2.button("Clear budgets", key="set_rb", disabled=not sure, width="stretch"):
             save_budgets(dict(DEFAULT_BUDGETS))
-            set_flash("Budgets reset to defaults.")
+            set_flash("Budgets cleared.")
             st.rerun()
 
 
@@ -1292,12 +1320,20 @@ def sidebar_summary() -> None:
     spent = df[(df["type"] == "Expense") & (df["date"].dt.strftime("%Y-%m") == month)]["amount"].sum() if not df.empty else 0.0
     total_b = float(sum(b.values()))
     pct = spent / total_b * 100 if total_b else 0
+    sub = f"{pct:.0f}% of your {fmt(total_b)} budget" if total_b else "No budget set yet"
+    track = (f'<div class="side-track"><div class="side-fill" style="width:{min(pct, 100):.0f}%"></div></div>'
+             if total_b else "")
     st.markdown(
         f'<div class="side-card"><div class="side-label">THIS MONTH</div><div class="side-value">{fmt(spent)}</div>'
-        f'<div class="side-track"><div class="side-fill" style="width:{min(pct, 100):.0f}%"></div></div>'
-        f'<div class="side-sub">{pct:.0f}% of your {fmt(total_b)} budget</div></div>',
+        f'{track}<div class="side-sub">{sub}</div></div>',
         unsafe_allow_html=True,
     )
+    if not PERSIST:
+        st.markdown('<div class="side-note">Your data is private to this browser session. '
+                    'Download a backup to keep it.</div>', unsafe_allow_html=True)
+    if not df.empty or st.session_state.goals:
+        st.download_button("Download backup", build_backup(), "finsight_backup.json", "application/json",
+                           width="stretch", key="side_backup")
 
 
 def main() -> None:
