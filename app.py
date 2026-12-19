@@ -57,6 +57,8 @@ BLUSH = "#F3DDD8"         # soft blush
 CREAM = "#FAF6F3"
 ROSE = "#E3B5AB"         # soft warning tone
 ALERT = "#B5524A"        # over-budget tone
+CLAY = "#B97A6D"         # terracotta: expenses, spending
+WARN = "#C28B3C"         # amber: nearing a budget limit
 INK = "#2F4037"          # main text colour
 MUTED = "#5B6B62"        # secondary text colour
 GRID = "#E6DDD6"
@@ -72,8 +74,8 @@ PERIODS = ["This month", "Last month", "Last 3 months", "Last 6 months",
            "This year", "All time", "Custom"]
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-PALETTE = ["#5A7A68", "#E8B7AD", "#9FB8A6", "#F3CFC7", "#2F4037", "#C98F82",
-           "#7B9886", "#EBC9C0", "#44594C", "#B7C9BB", "#8AA595", "#F0D5CE"]
+PALETTE = ["#5A7A68", "#B97A6D", "#2F4037", "#C4788A", "#4F7F86", "#A9833F",
+           "#7A5C70", "#76874A", "#5F7490", "#8C6A56", "#8D6F96", "#6F907D"]   # all clearly visible on white
 CATEGORY_COLORS = {c: PALETTE[i % len(PALETTE)] for i, c in enumerate(EXPENSE_CATEGORIES)}
 
 TX_COLUMNS = ["id", "date", "type", "category", "description", "amount", "payment", "tags"]
@@ -430,7 +432,7 @@ div[data-testid="stForm"]{border:none!important;padding:0!important;background:t
 .stButton>button:hover,.stFormSubmitButton>button:hover,.stDownloadButton>button:hover{background:var(--deep);color:#FFFFFF;}
 .stButton>button p,.stFormSubmitButton>button p,.stDownloadButton>button p{color:#FFFFFF!important;font-weight:600;font-size:.84rem;letter-spacing:.04em;}
 div[data-baseweb="input"],div[data-baseweb="base-input"],div[data-baseweb="select"]>div,div[data-baseweb="textarea"]{
-      background:#FFFFFF!important;border-color:#CDD7CC!important;border-radius:0!important;}
+      background:#FFFFFF!important;border-color:#6F907D!important;border-radius:0!important;}
 .stApp input,.stApp textarea{color:var(--ink)!important;-webkit-text-fill-color:var(--ink)!important;}
 div[data-baseweb="select"] *{color:var(--ink);}
 span[data-baseweb="tag"]{background:var(--primary)!important;border-radius:0!important;}
@@ -447,6 +449,37 @@ div[data-baseweb="popover"] li:hover{background:var(--blush)!important;}
 div[data-testid="stAlert"]{border-radius:0;}
 div[data-testid="stExpander"]{background:#FFFFFF;border:1px solid var(--line);border-radius:0;}
 div[data-testid="stExpander"] details{border-radius:0;}
+/* ---------- always-light, high-visibility widgets (work even if the browser or app theme is dark) ---------- */
+:root{color-scheme:light;}
+.stApp [data-testid="stMarkdownContainer"] :is(p,li,strong,em,ol,ul){color:var(--ink);}
+.stApp [data-testid="stWidgetLabel"] p,.stApp label p{font-size:.86rem;font-weight:600;color:var(--deep)!important;}
+.stApp input,.stApp textarea{font-size:.95rem!important;font-weight:500;}
+.stApp input::placeholder,.stApp textarea::placeholder{color:#66766C!important;-webkit-text-fill-color:#66766C!important;opacity:1;}
+div[data-baseweb="input"]:focus-within,div[data-baseweb="select"]>div:focus-within,div[data-baseweb="textarea"]:focus-within{
+      border-color:var(--primary)!important;box-shadow:0 0 0 3px rgba(90,122,104,.28)!important;}
+[data-testid="stNumberInput"] button{background:var(--blush)!important;border-radius:0!important;}
+[data-testid="stNumberInput"] button,[data-testid="stNumberInput"] button *{color:var(--deep)!important;fill:var(--deep)!important;}
+div[data-baseweb="select"] svg,div[data-baseweb="input"] svg{fill:var(--deep)!important;color:var(--deep)!important;}
+div[data-baseweb="select"] input{color:var(--ink)!important;-webkit-text-fill-color:var(--ink)!important;}
+div[data-baseweb="popover"]>div,div[data-baseweb="popover"] ul{background:#FFFFFF!important;}
+div[data-baseweb="popover"] *{color:var(--ink);}
+div[data-baseweb="popover"] li[aria-selected="true"]{background:var(--blush)!important;}
+div[data-baseweb="calendar"],div[data-baseweb="calendar"] *{background-color:#FFFFFF;color:var(--ink)!important;}
+div[data-baseweb="calendar"] [aria-selected="true"],div[data-baseweb="calendar"] [aria-selected="true"] *{background-color:var(--primary)!important;color:#FFFFFF!important;}
+[data-testid="stFileUploaderDropzone"]{background:#FFFFFF!important;border:1.5px dashed #6F907D!important;border-radius:0!important;}
+[data-testid="stFileUploaderDropzone"] *{color:var(--ink);}
+[data-testid="stFileUploaderDropzone"] button{background:var(--primary)!important;border-radius:0!important;}
+[data-testid="stFileUploaderDropzone"] button,[data-testid="stFileUploaderDropzone"] button *{color:#FFFFFF!important;}
+div[data-testid="stAlert"]{background:#FFFFFF!important;border:1px solid var(--line)!important;border-left:4px solid var(--primary)!important;}
+div[data-testid="stAlert"] *{color:var(--ink)!important;}
+div[data-testid="stAlert"]:has([data-testid="stAlertContentError"]){border-left-color:#B5524A!important;}
+div[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]){border-left-color:#C28B3C!important;}
+div[data-testid="stExpander"] summary,div[data-testid="stExpander"] summary *{color:var(--ink)!important;font-weight:600;}
+[data-testid="stSlider"] *{color:var(--ink);}
+div[data-testid="stToast"]{background:#2F4037!important;border-radius:0!important;}
+div[data-testid="stToast"] *{color:#FFFFFF!important;}
+.stButton>button:disabled,.stFormSubmitButton>button:disabled{background:#D9DFD6!important;box-shadow:none;}
+.stButton>button:disabled p{color:#5B6B62!important;}
 """
 
 
@@ -496,7 +529,7 @@ def kpi(label: str, value: str, delta=None, good_when_up: bool = True,
 
 def progress_html(label: str, spent: float, budget: float, threshold: int) -> str:
     pct = spent / budget * 100 if budget > 0 else 0
-    colour = ALERT if pct >= 100 else (ROSE if pct >= threshold else SAGE)
+    colour = ALERT if pct >= 100 else (WARN if pct >= threshold else SAGE_DARK)
     if pct >= 100:
         msg = f"Over budget by {fmt(spent - budget)}"
     else:
@@ -619,13 +652,13 @@ def monthly_chart(df: pd.DataFrame, n: int, key: str) -> None:
     g = monthly_summary(df, n)
     x = g["month"].dt.strftime("%b %y")
     fig = go.Figure()
-    fig.add_bar(x=x, y=g["Income"], name="Income", marker_color=SAGE,
+    fig.add_bar(x=x, y=g["Income"], name="Income", marker_color=PRIMARY,
                 hovertemplate="Income<br>" + cur() + "%{y:,.0f}<extra></extra>")
-    fig.add_bar(x=x, y=g["Expense"], name="Expenses", marker_color=PRIMARY,
+    fig.add_bar(x=x, y=g["Expense"], name="Expenses", marker_color=CLAY,
                 hovertemplate="Expenses<br>" + cur() + "%{y:,.0f}<extra></extra>")
     fig.add_scatter(x=x, y=g["Income"] - g["Expense"], name="Net savings", mode="lines+markers",
                     line=dict(color=DEEP, width=3, dash="dot"),
-                    marker=dict(size=9, color="#F3DDD8", line=dict(color=DEEP, width=2)),
+                    marker=dict(size=9, color="#FFFFFF", line=dict(color=DEEP, width=2)),
                     hovertemplate="Net savings<br>" + cur() + "%{y:,.0f}<extra></extra>")
     style_fig(fig, 340)
     fig.update_layout(barmode="group", bargap=0.28, legend=dict(orientation="h", y=1.13, x=0))
@@ -641,7 +674,7 @@ def daily_chart(exp: pd.DataFrame, s, e, key: str) -> None:
     avg = ser.rolling(window, min_periods=1).mean()
     fig = go.Figure()
     fig.add_scatter(x=ser.index, y=ser.values, name="Spending", mode="lines", fill="tozeroy",
-                    line=dict(color=ROSE, width=1.5), fillcolor="rgba(227,181,171,0.40)",
+                    line=dict(color=CLAY, width=1.5), fillcolor="rgba(185,122,109,0.22)",
                     hovertemplate="%{x|%d %b}<br>" + cur() + "%{y:,.0f}<extra></extra>")
     fig.add_scatter(x=avg.index, y=avg.values, name=label, mode="lines",
                     line=dict(color=PRIMARY, width=3.2),
@@ -661,7 +694,7 @@ def cumulative_chart(df: pd.DataFrame, budgets: dict, key: str) -> None:
     fig = go.Figure()
     if total_budget > 0:
         fig.add_scatter(x=[ms, me], y=[0, total_budget], name="Budget pace", mode="lines",
-                        line=dict(color=SAGE, width=2.5, dash="dash"),
+                        line=dict(color=CLAY, width=2.5, dash="dash"),
                         hovertemplate="Budget pace<br>" + cur() + "%{y:,.0f}<extra></extra>")
     fig.add_scatter(x=cum.index, y=cum.values, name="Actual spending", mode="lines", fill="tozeroy",
                     line=dict(color=PRIMARY, width=3.2), fillcolor="rgba(159,184,166,0.40)",
@@ -675,7 +708,7 @@ def weekday_chart(exp: pd.DataFrame, s, e, key: str) -> None:
     tot = exp.groupby(exp["date"].dt.day_name())["amount"].sum().reindex(WEEKDAYS, fill_value=0.0)
     counts = pd.Series(pd.date_range(s, e).day_name()).value_counts().reindex(WEEKDAYS, fill_value=1)
     avg = tot / counts.replace(0, 1)
-    colours = [PRIMARY if v == avg.max() and v > 0 else SAGE for v in avg.values]
+    colours = [DEEP if v == avg.max() and v > 0 else "#7B9886" for v in avg.values]
     fig = go.Figure(go.Bar(x=[d[:3] for d in WEEKDAYS], y=avg.values, marker_color=colours,
                            hovertemplate="%{x}<br>Avg " + cur() + "%{y:,.0f}<extra></extra>"))
     style_fig(fig, 320, legend=False)
@@ -718,7 +751,7 @@ def stacked_category_chart(exp: pd.DataFrame, key: str) -> None:
     xs = [pd.to_datetime(c + "-01").strftime("%b %y") for c in pv.index]
     fig = go.Figure()
     for cat in pv.sum().sort_values(ascending=False).index:
-        fig.add_bar(x=xs, y=pv[cat], name=cat, marker_color=CATEGORY_COLORS.get(cat, SAGE),
+        fig.add_bar(x=xs, y=pv[cat], name=cat, marker_color=CATEGORY_COLORS.get(cat, PRIMARY),
                     hovertemplate=cat + "<br>" + cur() + "%{y:,.0f}<extra></extra>")
     style_fig(fig, 360)
     fig.update_layout(barmode="stack", bargap=0.3)
@@ -843,7 +876,7 @@ def page_dashboard() -> None:
         kpi("Net savings", fmt(net), pct_change(net, pnet) if has_prev and pnet > 0 else None,
             True, SAGE_DARK)
     with k[3]:
-        kpi("Savings rate", "-" if pd.isna(rate) else f"{rate:.0f}%", None, True, ROSE,
+        kpi("Savings rate", "-" if pd.isna(rate) else f"{rate:.0f}%", None, True, CLAY,
             note="Target: 20% or more")
     with k[4]:
         kpi("Avg. daily spend", fmt(total_exp / days), pct_change(total_exp / days, pexp["amount"].sum() / days) if has_prev else None,
@@ -1078,7 +1111,7 @@ def budgets_tab() -> None:
     with k[2]:
         kpi("Remaining" if remaining >= 0 else "Over budget", fmt(abs(remaining)), accent=SAGE_DARK)
     with k[3]:
-        kpi("Safe daily spend", safe, accent=ROSE, note=safe_note)
+        kpi("Safe daily spend", safe, accent=CLAY, note=safe_note)
     st.write("")
 
     items = [r for r in bt.itertuples() if r.budget > 0]
