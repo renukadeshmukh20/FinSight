@@ -480,7 +480,60 @@ div[data-testid="stToast"]{background:#2F4037!important;border-radius:0!importan
 div[data-testid="stToast"] *{color:#FFFFFF!important;}
 .stButton>button:disabled,.stFormSubmitButton>button:disabled{background:#D9DFD6!important;box-shadow:none;}
 .stButton>button:disabled p{color:#5B6B62!important;}
+/* ---------- HARD OVERRIDES: a dark browser/app theme must never reach form controls or the menu ---------- */
+:is([data-testid="stTextInput"],[data-testid="stNumberInput"],[data-testid="stDateInput"],[data-testid="stTimeInput"],
+    [data-testid="stSelectbox"],[data-testid="stMultiSelect"],[data-testid="stTextArea"]) :is(div,input,textarea){
+      background-color:#FFFFFF!important;}
+:is([data-testid="stTextInput"],[data-testid="stNumberInput"],[data-testid="stDateInput"],[data-testid="stTimeInput"],
+    [data-testid="stSelectbox"],[data-testid="stMultiSelect"],[data-testid="stTextArea"]) :is(div,input,textarea,span,p){
+      color:var(--ink)!important;-webkit-text-fill-color:var(--ink);}
+[data-testid="stMultiSelect"] span[data-baseweb="tag"],[data-testid="stMultiSelect"] span[data-baseweb="tag"] *{
+      background-color:var(--primary)!important;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF;}
+[data-testid="stNumberInput"] button,[data-testid="stNumberInput"] button *{background-color:var(--blush)!important;}
+div[data-baseweb="popover"] :is(div,ul,li){background-color:#FFFFFF!important;color:var(--ink)!important;}
+div[data-baseweb="popover"] li:hover,div[data-baseweb="popover"] li[aria-selected="true"]{background-color:var(--blush)!important;}
+label[data-baseweb="radio"] > div:first-child{background-color:#FFFFFF!important;border-color:#6F907D!important;}
+label[data-baseweb="radio"]:has(input:checked) > div:first-child{background-color:var(--primary)!important;border-color:var(--primary)!important;}
+label[data-baseweb="checkbox"] > span:first-of-type{background-color:#FFFFFF!important;border-color:#6F907D!important;}
+label[data-baseweb="checkbox"]:has(input:checked) > span:first-of-type{background-color:var(--primary)!important;border-color:var(--primary)!important;}
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] :is(p,li,strong,em,span){color:#F3EEE9!important;}
+section[data-testid="stSidebar"] a:hover:not([aria-current="page"]){background-color:rgba(243,221,216,.16)!important;}
+section[data-testid="stSidebar"] a[aria-current="page"]{background-color:#F3DDD8!important;}
+section[data-testid="stSidebar"] a[aria-current="page"],section[data-testid="stSidebar"] a[aria-current="page"] *{color:#2F4037!important;font-weight:700;}
 """
+
+
+THEME_TOML = """# FinSight theme: sage and blush, sharp corners, high-contrast text
+[theme]
+base = "light"
+primaryColor = "#5A7A68"
+backgroundColor = "#FAF6F3"
+secondaryBackgroundColor = "#F3DDD8"
+textColor = "#2F4037"
+font = "sans serif"
+baseRadius = "none"
+
+[theme.sidebar]
+backgroundColor = "#3F5648"
+secondaryBackgroundColor = "#4C6656"
+textColor = "#F3EEE9"
+primaryColor = "#F3DDD8"
+
+[browser]
+gatherUsageStats = false
+"""
+
+
+def ensure_theme_file() -> None:
+    """Streamlit reads its theme from .streamlit/config.toml when the server starts.
+    If that file was forgotten at deployment, create it so the light theme applies after the next restart."""
+    try:
+        cfg = BASE_DIR / ".streamlit" / "config.toml"
+        if not cfg.exists():
+            cfg.parent.mkdir(exist_ok=True)
+            cfg.write_text(THEME_TOML, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def inject_css() -> None:
@@ -1370,6 +1423,7 @@ def sidebar_summary() -> None:
 
 
 def main() -> None:
+    ensure_theme_file()
     init_state()
     inject_css()
     if "flash" in st.session_state:
