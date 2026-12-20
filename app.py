@@ -4,16 +4,22 @@ An all-in-one financial intelligence app for small businesses, startups and indi
 (Streamlit + Plotly, 100% open-source, no API fees).
 
 Run it with:   streamlit run app.py
-Each visitor's data is private to their own browser session (use Download backup to keep it).
+Users can log in or create an account; each account's history is saved privately in ./data/users/<id>/
+and restored at the next login. Guests get a private session that is not saved.
 Set the environment variable FINSIGHT_STORAGE=disk to save to a local ./data folder instead
 (personal, single-user use only).
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import json
 import os
 import re
+import secrets
+import shutil
+import time
 import uuid
 from datetime import date, timedelta
 from io import BytesIO
@@ -44,12 +50,8 @@ BASE_DIR = Path(__file__).resolve().parent
 STORAGE_MODE = os.environ.get("FINSIGHT_STORAGE", "session").strip().lower()
 PERSIST = STORAGE_MODE == "disk"
 DATA_DIR = BASE_DIR / "data"
-if PERSIST:
-    DATA_DIR.mkdir(exist_ok=True)
-TX_FILE = DATA_DIR / "transactions.csv"
-BUDGET_FILE = DATA_DIR / "budgets.json"
-GOAL_FILE = DATA_DIR / "goals.json"
-SETTINGS_FILE = DATA_DIR / "settings.json"
+USERS_DIR = DATA_DIR / "users"          # one private folder per account: data/users/<id>/
+USERS_FILE = DATA_DIR / "users.json"    # usernames + salted password hashes (never plain text)
 
 # Sage  /  Blush  (soft, high-contrast)
 PRIMARY = "#5A7A68"      # deep sage: buttons, key accents
@@ -91,13 +93,32 @@ DEFAULT_BUDGETS = {c: 0 for c in EXPENSE_CATEGORIES}   # new users set their own
 # =====================================================================
 # 3. DATA LAYER  (load / save / clean)
 # =====================================================================
+def data_dir():
+    """Folder holding the current user's saved data, or None when nothing should be saved (guest session)."""
+    u = st.session_state.get("user")
+    if u:
+        d = USERS_DIR / u["uid"]
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    return DATA_DIR if PERSIST else None
+
+
+def persist_active() -> bool:
+    return data_dir() is not None
+
+
+def data_file(name: str):
+    d = data_dir()
+    return d / name if d is not None else None
+
+
 def new_id() -> str:
     return uuid.uuid4().hex[:8]
 
 
 def _read_json(path: Path, default):
     try:
-        if path.exists():
+        if path is not None and path.exists():
             return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
@@ -105,7 +126,7 @@ def _read_json(path: Path, default):
 
 
 def _write_json(path: Path, obj) -> None:
-    if not PERSIST:
+    if path is None:
         return
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -135,9 +156,10 @@ def clean_tx(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_transactions() -> pd.DataFrame:
-    if TX_FILE.exists():
+    f = data_file("transactions.csv")
+    if f is not None and f.exists():
         try:
-            return clean_tx(pd.read_csv(TX_FILE))
+            return clean_tx(pd.read_csv(f))
         except Exception:  # corrupted file -> start clean instead of crashing
             pass
     return clean_tx(pd.DataFrame(columns=TX_COLUMNS))
@@ -147,38 +169,39 @@ def save_transactions(df: pd.DataFrame) -> None:
     df = clean_tx(df).sort_values("date", ascending=False, kind="stable").reset_index(drop=True)
     out = df.copy()
     out["date"] = out["date"].dt.strftime("%Y-%m-%d")
-    if PERSIST:
-        out.to_csv(TX_FILE, index=False)
+    f = data_file("transactions.csv")
+    if f is not None:
+        out.to_csv(f, index=False)
     st.session_state.tx = df
 
 
 def save_budgets(b: dict) -> None:
     st.session_state.budgets = b
-    _write_json(BUDGET_FILE, b)
+    _write_json(data_file("budgets.json"), b)
 
 
 def save_goals(g: list) -> None:
     st.session_state.goals = g
-    _write_json(GOAL_FILE, g)
+    _write_json(data_file("goals.json"), g)
 
 
 def save_settings(s: dict) -> None:
     st.session_state.settings = s
-    _write_json(SETTINGS_FILE, s)
+    _write_json(data_file("settings.json"), s)
 
 
 def init_state() -> None:
     """Load saved data in disk mode; otherwise every visitor starts with a clean, private workspace."""
     if "settings" not in st.session_state:
-        saved = _read_json(SETTINGS_FILE, DEFAULT_SETTINGS) if PERSIST else {}
+        saved = _read_json(data_file("settings.json"), DEFAULT_SETTINGS) if persist_active() else {}
         st.session_state.settings = {**DEFAULT_SETTINGS, **saved}
     if "budgets" not in st.session_state:
-        saved = _read_json(BUDGET_FILE, DEFAULT_BUDGETS) if PERSIST else {}
+        saved = _read_json(data_file("budgets.json"), DEFAULT_BUDGETS) if persist_active() else {}
         st.session_state.budgets = {**DEFAULT_BUDGETS, **saved}
     if "goals" not in st.session_state:
-        st.session_state.goals = _read_json(GOAL_FILE, []) if PERSIST else []
+        st.session_state.goals = _read_json(data_file("goals.json"), []) if persist_active() else []
     if "tx" not in st.session_state:
-        st.session_state.tx = load_transactions() if PERSIST else clean_tx(pd.DataFrame(columns=TX_COLUMNS))
+        st.session_state.tx = load_transactions() if persist_active() else clean_tx(pd.DataFrame(columns=TX_COLUMNS))
     if "editor_ver" not in st.session_state:
         st.session_state.editor_ver = 0
 
@@ -639,7 +662,7 @@ def empty_state() -> None:
         st.markdown("1. Open **Data Hub** to import statements, or **Add Transaction** to record your first expense or income.\n"
                     "2. Set monthly limits under **Budgets & Goals**.\n"
                     "3. Come back here for charts and insights, or open **Settings** to change your currency.")
-        if not PERSIST:
+        if not persist_active():
             st.caption("Your data stays private to this browser session and isn't saved on a server. "
                        "Use Download backup in the sidebar to keep it, and restore it below next time.")
         st.markdown("**New here?** Explore every feature with realistic example data, or bring your own files in the **Data Hub**.")
@@ -1407,7 +1430,7 @@ def page_settings() -> None:
         with card("set_data"):
             card_title("Your data")
             df = st.session_state.tx
-            where = "saved in the data folder on this computer" if PERSIST else "kept only for this browser session"
+            where = "saved to your account" if st.session_state.get("user") else ("saved in the data folder on this computer" if PERSIST else "kept only for this guest session")
             st.markdown(f"**{len(df):,}** transactions and **{len(st.session_state.goals)}** goals, {where}.")
             st.download_button("Download full backup (JSON)", build_backup(), "finsight_backup.json",
                                "application/json", width="stretch", key="set_backup")
@@ -1415,6 +1438,7 @@ def page_settings() -> None:
                                df.assign(date=df["date"].dt.strftime("%Y-%m-%d")).to_csv(index=False),
                                "finsight_transactions.csv", "text/csv", width="stretch", key="set_csv")
             restore_widget("set_restore")
+    account_section()
     with card("set_danger"):
         card_title("Danger zone", "These actions cannot be undone")
         sure = st.checkbox("I understand that this permanently deletes my data", key="set_sure")
@@ -2671,6 +2695,285 @@ CSS_EXTRA = """
 
 
 # =====================================================================
+# 9c. ACCOUNTS  (sign up, log in, password recovery, saved history per user)
+# =====================================================================
+PBKDF_ITERS = 200_000          # slow on purpose: makes stolen password hashes hard to crack
+MAX_FAILS, LOCK_SECONDS = 5, 300
+
+
+def _load_users() -> dict:
+    try:
+        return json.loads(USERS_FILE.read_text(encoding="utf-8")) if USERS_FILE.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_users(users: dict) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = USERS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(users, indent=2), encoding="utf-8")
+    tmp.replace(USERS_FILE)
+
+
+def _hash(secret: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), bytes.fromhex(salt), PBKDF_ITERS).hex()
+
+
+def _norm_key(key: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", key.upper())
+
+
+def _new_recovery_key() -> str:
+    k = secrets.token_hex(6).upper()
+    return "-".join(k[i:i + 4] for i in (0, 4, 8))
+
+
+def _lock_wait(rec: dict) -> int:
+    return int(rec.get("locked_until", 0) - time.time())
+
+
+def _register_failure(users: dict, k: str) -> None:
+    rec = users[k]
+    rec["fails"] = rec.get("fails", 0) + 1
+    if rec["fails"] >= MAX_FAILS:
+        rec["fails"], rec["locked_until"] = 0, time.time() + LOCK_SECONDS
+    _save_users(users)
+
+
+def _set_password(rec: dict, password: str, renew_key: bool = True) -> str:
+    """Store a new password hash. With renew_key=True also issues a fresh recovery key and returns it."""
+    rec["salt"] = secrets.token_hex(16)
+    rec["hash"] = _hash(password, rec["salt"])
+    rec["fails"], rec["locked_until"] = 0, 0
+    if not renew_key:
+        return ""
+    key = _new_recovery_key()
+    rec["rsalt"] = secrets.token_hex(16)
+    rec["rhash"] = _hash(_norm_key(key), rec["rsalt"])
+    return key
+
+
+def _check_new_password(pw: str, pw2: str) -> str:
+    if len(pw) < 8:
+        return "Password must be at least 8 characters."
+    return "" if pw == pw2 else "The two passwords do not match."
+
+
+def create_account(username: str, password: str):
+    """Returns (user dict or None, error message, recovery key)."""
+    name = username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,30}", name):
+        return None, "Username must be 3-30 characters: letters, numbers, dot, dash or underscore.", ""
+    if len(password) < 8:
+        return None, "Password must be at least 8 characters.", ""
+    users = _load_users()
+    if name.lower() in users:
+        return None, "That username is already taken.", ""
+    rec = {"name": name, "uid": secrets.token_hex(8), "created": date.today().isoformat()}
+    key = _set_password(rec, password)
+    users[name.lower()] = rec
+    _save_users(users)
+    return {"uid": rec["uid"], "name": name}, "", key
+
+
+def authenticate(username: str, password: str):
+    """Returns (user dict or None, error message). Locks the account for 5 minutes after 5 wrong tries."""
+    users, k = _load_users(), username.strip().lower()
+    rec = users.get(k)
+    if rec is None:
+        _hash(password, "00" * 16)           # similar timing whether or not the user exists
+        return None, "Incorrect username or password."
+    wait = _lock_wait(rec)
+    if wait > 0:
+        return None, f"Too many failed attempts. Try again in {wait // 60 + 1} minute(s)."
+    if hmac.compare_digest(_hash(password, rec["salt"]), rec["hash"]):
+        rec["fails"] = 0
+        _save_users(users)
+        return {"uid": rec["uid"], "name": rec["name"]}, ""
+    _register_failure(users, k)
+    return None, "Incorrect username or password."
+
+
+def reset_password(username: str, key: str, new_password: str):
+    """Returns (new recovery key or None, error message)."""
+    users, k = _load_users(), username.strip().lower()
+    rec = users.get(k)
+    if rec is None:
+        return None, "Username or recovery key is incorrect."
+    wait = _lock_wait(rec)
+    if wait > 0:
+        return None, f"Too many failed attempts. Try again in {wait // 60 + 1} minute(s)."
+    if not hmac.compare_digest(_hash(_norm_key(key), rec["rsalt"]), rec["rhash"]):
+        _register_failure(users, k)
+        return None, "Username or recovery key is incorrect."
+    new_key = _set_password(rec, new_password)
+    _save_users(users)
+    return new_key, ""
+
+
+def change_password(name: str, old: str, new: str) -> str:
+    """Returns an error message, or an empty string on success."""
+    user, msg = authenticate(name, old)
+    if not user:
+        return msg
+    users = _load_users()
+    _set_password(users[name.lower()], new, renew_key=False)
+    _save_users(users)
+    return ""
+
+
+def delete_account(name: str, uid: str) -> None:
+    users = _load_users()
+    users.pop(name.lower(), None)
+    _save_users(users)
+    shutil.rmtree(USERS_DIR / uid, ignore_errors=True)
+
+
+def auth_ok() -> bool:
+    if PERSIST:                               # legacy single-user disk mode: no login needed
+        return True
+    return bool(st.session_state.get("auth_done")) and not st.session_state.get("show_login")
+
+
+def finish_login(user: dict, carry: bool = False) -> None:
+    """Start a fresh session for this user. With carry=True a guest's current data moves into the new account."""
+    carried = None
+    if carry and st.session_state.get("auth_done") and st.session_state.get("user") is None and "tx" in st.session_state:
+        carried = {k: st.session_state[k] for k in ("tx", "budgets", "goals", "settings") if k in st.session_state}
+    for k in list(st.session_state.keys()):
+        if not str(k).startswith("lg_"):
+            del st.session_state[k]
+    st.session_state.user, st.session_state.auth_done = user, True
+    if carried:
+        init_state()
+        save_transactions(carried["tx"])
+        save_budgets(carried["budgets"])
+        save_goals(carried["goals"])
+        save_settings(carried["settings"])
+
+
+def logout() -> None:
+    for k in list(st.session_state.keys()):
+        del st.session_state[k]
+    st.rerun()
+
+
+def login_page() -> None:
+    st.markdown("<style>[data-testid='stSidebar'],[data-testid='stSidebarCollapsedControl'],"
+                "[data-testid='collapsedControl']{display:none!important}</style>", unsafe_allow_html=True)
+    from_guest = bool(st.session_state.get("auth_done")) and st.session_state.get("user") is None
+    _, mid, _ = st.columns([1, 1.5, 1])
+    with mid:
+        hero("Welcome to FinSight", "Log in to pick up exactly where you left off")
+        with card("login"):
+            t1, t2, t3 = st.tabs(["Log in", "Create account", "Forgot password"])
+            with t1:
+                with st.form("lg_login"):
+                    u = st.text_input("Username", key="lg_user")
+                    p = st.text_input("Password", type="password", key="lg_pass")
+                    go = st.form_submit_button("Log in", type="primary", width="stretch")
+                if go:
+                    user, msg = authenticate(u, p)
+                    if user:
+                        finish_login(user)
+                        st.rerun()
+                    st.error(msg)
+            with t2:
+                if from_guest:
+                    st.info("The data from your current guest session will be moved into the new account.")
+                with st.form("lg_signup"):
+                    nu = st.text_input("Choose a username", key="lg_new_user")
+                    np1 = st.text_input("Password (8+ characters)", type="password", key="lg_new_pass")
+                    np2 = st.text_input("Repeat password", type="password", key="lg_new_pass2")
+                    go = st.form_submit_button("Create account", type="primary", width="stretch")
+                if go:
+                    err = _check_new_password(np1, np2)
+                    user, msg, key = (None, err, "") if err else create_account(nu, np1)
+                    if user:
+                        finish_login(user, carry=True)
+                        st.session_state.recovery_notice = key
+                        st.rerun()
+                    st.error(msg)
+            with t3:
+                st.caption("Use the recovery key you were shown when you created your account.")
+                with st.form("lg_reset"):
+                    ru = st.text_input("Username", key="lg_ru")
+                    rk = st.text_input("Recovery key", placeholder="XXXX-XXXX-XXXX", key="lg_rk")
+                    rp1 = st.text_input("New password (8+ characters)", type="password", key="lg_rp1")
+                    rp2 = st.text_input("Repeat new password", type="password", key="lg_rp2")
+                    go = st.form_submit_button("Reset password", width="stretch")
+                if go:
+                    err = _check_new_password(rp1, rp2)
+                    new_key, msg = (None, err) if err else reset_password(ru, rk, rp1)
+                    if new_key:
+                        st.success("Password changed. Log in with it now. Your new recovery key is below; the old one no longer works.")
+                        st.code(new_key, language=None)
+                    else:
+                        st.error(msg)
+        if from_guest:
+            if st.button("Back to my guest session", key="lg_back", width="stretch"):
+                st.session_state.show_login = False
+                st.rerun()
+        elif st.button("Continue as guest (data is not saved)", key="lg_guest", width="stretch"):
+            st.session_state.user, st.session_state.auth_done = None, True
+            st.rerun()
+        st.caption("Accounts are stored on the machine running FinSight. Passwords are hashed and never kept in plain text.")
+
+
+def recovery_screen() -> None:
+    key = st.session_state.recovery_notice
+    hero("Your account is ready", "One last step: save your recovery key")
+    with card("recovery"):
+        st.markdown("If you forget your password, this key is the **only** way to reset it. It will not be shown again.")
+        st.code(key, language=None)
+        st.download_button("Download recovery key", f"FinSight recovery key for {st.session_state.user['name']}: {key}\n",
+                           "finsight_recovery_key.txt", "text/plain")
+        if st.button("I have saved it, continue", key="rec_done", type="primary"):
+            del st.session_state["recovery_notice"]
+            st.rerun()
+
+
+def account_box() -> None:
+    u = st.session_state.get("user")
+    if u:
+        st.markdown(f'<div class="side-note">Signed in as <b>{esc(u["name"])}</b>. Your history is saved to your account.</div>',
+                    unsafe_allow_html=True)
+        if st.button("Log out", key="side_logout", width="stretch"):
+            logout()
+    elif not PERSIST:
+        if st.button("Log in or create account", key="side_login", width="stretch",
+                     help="Save your data and get it back every time you log in."):
+            st.session_state.show_login = True
+            st.rerun()
+
+
+def account_section() -> None:
+    u = st.session_state.get("user")
+    if not u:
+        return
+    with card("set_account"):
+        card_title("Account", f"Signed in as {u['name']}")
+        if st.button("Log out", key="set_logout"):
+            logout()
+        with st.expander("Change password"):
+            with st.form("set_pw_form"):
+                old = st.text_input("Current password", type="password")
+                n1 = st.text_input("New password (8+ characters)", type="password")
+                n2 = st.text_input("Repeat new password", type="password")
+                if st.form_submit_button("Change password"):
+                    err = _check_new_password(n1, n2) or change_password(u["name"], old, n1)
+                    st.error(err) if err else st.success("Password changed.")
+        with st.expander("Delete my account"):
+            pw = st.text_input("Confirm your password", type="password", key="set_del_pw")
+            if st.button("Delete account and all saved data", key="set_del_acct"):
+                user, msg = authenticate(u["name"], pw)
+                if user:
+                    delete_account(u["name"], u["uid"])
+                    logout()
+                st.error(msg)
+
+
+# =====================================================================
 # 10. APP SHELL  (sidebar navigation + routing)
 # =====================================================================
 def sidebar_summary() -> None:
@@ -2688,9 +2991,9 @@ def sidebar_summary() -> None:
         f'{track}<div class="side-sub">{sub}</div></div>',
         unsafe_allow_html=True,
     )
-    if not PERSIST:
-        st.markdown('<div class="side-note">Your data is private to this browser session. '
-                    'Download a backup to keep it.</div>', unsafe_allow_html=True)
+    if not persist_active():
+        st.markdown('<div class="side-note">Guest session: your data is not saved. '
+                    'Log in or create an account to keep it.</div>', unsafe_allow_html=True)
     if not df.empty or st.session_state.goals:
         st.download_button("Download backup", build_backup(), "finsight_backup.json", "application/json",
                            width="stretch", key="side_backup")
@@ -2698,8 +3001,14 @@ def sidebar_summary() -> None:
 
 def main() -> None:
     ensure_theme_file()
-    init_state()
     inject_css()
+    if not auth_ok():
+        login_page()
+        return
+    if "recovery_notice" in st.session_state:
+        recovery_screen()
+        return
+    init_state()
     if "flash" in st.session_state:
         st.toast(st.session_state.pop("flash"), icon=":material/check_circle:")
 
@@ -2731,6 +3040,7 @@ def main() -> None:
     nav.run()
     with st.sidebar:
         sidebar_summary()
+        account_box()
 
     # ========================================
     # FOOTER
