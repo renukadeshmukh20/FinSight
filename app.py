@@ -2884,7 +2884,7 @@ def login_page() -> None:
                 with st.form("lg_signup"):
                     nu = st.text_input("Choose a username", key="lg_new_user")
                     np1 = st.text_input("Password (8+ characters)", type="password", key="lg_new_pass")
-                    np2 = st.text_input("Repeat password", type="password", key="lg_new_pass2")
+                    np2 = st.text_input("Confirm Password", type="password", key="lg_new_pass2")
                     go = st.form_submit_button("Create account", type="primary", width="stretch")
                 if go:
                     err = _check_new_password(np1, np2)
